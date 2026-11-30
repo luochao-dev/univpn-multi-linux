@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer"><title>UniVPN Multi · Linux</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main class="app">
+  <header class="app-header">
+    <div><p class="eyebrow">UNIVPN MULTI / LINUX</p><h1>你的内网连接</h1></div>
+    <div class="header-actions"><button id="doctor" class="button">检查环境</button><button id="add" class="button button-primary">＋ 添加连接</button></div>
+  </header>
+  <p class="intro">每个账号独立连接。登录后输入短信验证码，再使用对应的本地代理访问内网。</p>
+  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+  <section id="list" class="vpn-list" aria-label="VPN 连接"></section>
+  <section id="empty" class="empty-state" hidden><h2>添加第一条连接</h2><p>准备 VPN 网关，以及一台可访问 SSH 的内网服务器地址。</p></section>
+  <footer><span>仅本机访问 · 管理器不保存密码和验证码</span><button id="shutdown" class="button button-quiet">退出管理器</button></footer>
+</main>
+<dialog id="dialog" class="dialog">
+  <form id="profile-form" autocomplete="off">
+    <div class="dialog-heading"><h2>添加连接</h2><button id="cancel" type="button" class="icon-button" aria-label="关闭">×</button></div>
+    <label class="field">名称<input name="name" required maxlength="80" placeholder="例如：开发环境"></label>
+    <div class="gateway-fields">
+      <label class="field">VPN 网关<input name="gateway" required maxlength="127" placeholder="vpn.example.com"></label>
+      <label class="field">端口<input name="port" type="number" value="443" min="1" max="65535" required></label>
+    </div>
+    <label class="field">要访问的内网网段 / 主机<input name="cidrs" required placeholder="192.0.2.10/32, 198.51.100.0/24"><small>多个地址用逗号分隔；单台机器加 /32。</small></label>
+    <div class="gateway-fields">
+      <label class="field">验证连通性的 SSH 主机<input name="probe_host" required placeholder="192.0.2.10"></label>
+      <label class="field">SSH 端口<input name="probe_port" type="number" value="22" min="1" max="65535" required></label>
+    </div>
+    <label class="field">本机 SOCKS5 端口<input name="proxy_port" type="number" value="1081" min="1024" max="65535" required></label>
+    <details><summary>私有证书</summary><label class="field">已通过可信渠道核实的证书 SHA256<input name="pin" maxlength="64" pattern="[0-9a-fA-F]{64}" placeholder="通常留空，使用系统 CA 验证"><small>仅在管理员提供了已核实的证书摘要时填写。此检查与官方引擎连接分开执行。</small></label></details>
+    <p id="form-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions"><button class="button button-primary" type="submit">保存连接</button></div>
+  </form>
+</dialog>
+<dialog id="certificate-dialog" class="dialog" aria-labelledby="certificate-title">
+  <form id="certificate-form">
+    <div class="dialog-heading"><h2 id="certificate-title">确认网关证书</h2><button id="certificate-cancel" type="button" class="icon-button" aria-label="关闭证书窗口">×</button></div>
+    <p id="certificate-endpoint" class="certificate-endpoint"></p>
+    <p>此处显示网关当前提供的证书，尚未验证网关身份。请核对地址；如果有管理员提供的指纹，也请一并比对。</p>
+    <label class="field">当前证书 SHA256<output id="certificate-sha256" class="certificate-fingerprint">正在读取…</output></label>
+    <p id="certificate-previous" class="certificate-previous" hidden></p>
+    <p class="certificate-warning">接受后，仅为这条连接保存证书例外。以后登录预检发现指纹变化时会阻止连接，不会自动接受新证书。</p>
+    <details><summary>证书例外的验证范围</summary><p>指纹检查与官方 VPN 引擎的连接分开执行；接受后，引擎会使用证书例外。这不等同于引擎连接自身的指纹校验，仍存在连接被替换的风险。</p></details>
+    <label class="certificate-consent"><input id="certificate-consent" type="checkbox" required>我了解该证书尚未验证，仍接受此网关证书。</label>
+    <p id="certificate-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions certificate-actions">
+      <button id="certificate-clear" class="button button-quiet" type="button" hidden>撤销证书例外</button>
+      <button id="certificate-refresh" class="button" type="button">重新读取</button>
+      <button id="certificate-accept" class="button button-primary" type="submit" disabled>接受并保存</button>
+    </div>
+  </form>
+</dialog>
+</body></html>

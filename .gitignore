@@ -1,0 +1,11 @@
+.runtime/
+.deps/
+upstream/
+reference-linux/
+__pycache__/
+*.py[cod]
+*.deb
+*.log
+test-results/
+dist/
+.venv/
