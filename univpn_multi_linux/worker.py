@@ -10,6 +10,7 @@ import threading
 import time
 
 from .config import atomic_json, engine_config, validate
+from .connection_diagnostics import ConnectionDiagnostics, session_usable
 from .diagnostics import CertificateDiagnostics
 from .vendor.gateway.certificate_policy import CertificatePolicyError
 from .vendor.gateway.native_engine import NativeEngine
@@ -32,21 +33,44 @@ class NamespaceEngine(NativeEngine):
                 raise RuntimeError('private filesystem not established')
 
 
-def probe(config):
+def probe(config, diagnostics=None):
     target, dev = config['probe'], config['vpn_interface']
+    stage = 'route'
+    def result(ready, reason=None):
+        if diagnostics is not None:
+            diagnostics.probe(ready, reason)
+        return ready
     try:
         route = subprocess.run(['ip', '-j', 'route', 'get', target['host']],
                                capture_output=True, text=True, check=True, timeout=2)
         routes = json.loads(route.stdout)
         if len(routes) != 1 or routes[0].get('dev') != dev:
-            return False
+            return result(False, 'route_unavailable')
+        stage = 'connect'
         with socket.socket() as conn:
             conn.settimeout(2)
             conn.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, dev.encode() + b'\0')
             conn.connect((target['host'], target['port']))
-            return conn.recv(256).startswith(b'SSH-2.0-')
+            stage = 'banner'
+            expected = b'SSH-2.0-'
+            prefix = b''
+            deadline = time.monotonic() + 2
+            while len(prefix) < len(expected):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return result(False, 'banner_timeout')
+                conn.settimeout(remaining)
+                part = conn.recv(len(expected) - len(prefix))
+                if not part:
+                    return result(False, 'invalid_banner')
+                prefix += part
+                if not expected.startswith(prefix):
+                    return result(False, 'invalid_banner')
+            return result(True)
+    except TimeoutError:
+        return result(False, 'banner_timeout' if stage == 'banner' else 'connect_timeout')
     except (OSError, ValueError, subprocess.SubprocessError):
-        return False
+        return result(False, 'route_unavailable' if stage == 'route' else 'connect_error')
 
 
 def main():
@@ -69,13 +93,18 @@ def main():
         engine = NamespaceEngine(config).start()
         phase = 'running'
         certificates = CertificateDiagnostics()
-        auth = NativeAuth(engine, config, verifier=certificates.verify, probe=probe)
-        proxy = SocksProxy(config, lambda: auth.status()['data_plane_ready']).start()
+        diagnostics = ConnectionDiagnostics(work / 'connection-events.json')
+        auth = NativeAuth(engine, config, verifier=certificates.verify,
+                          probe=lambda c: probe(c, diagnostics))
+        proxy = SocksProxy(config, lambda: auth.status()['data_plane_ready'],
+                           flow_ready=lambda: session_usable(auth.status(), config['vpn_interface']),
+                           event_sink=diagnostics.record).start()
 
         def status():
             result = auth.status()
             if result.get('error') == 'certificate_verification_failed' and certificates.failure:
                 result['certificate_diagnostic'] = dict(certificates.failure)
+            result['connection_diagnostics'] = diagnostics.snapshot()
             return result
 
         class Handler(socketserver.StreamRequestHandler):

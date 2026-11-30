@@ -1,4 +1,8 @@
-"""Bounded IPv4 TCP SOCKS5 ingress; all outbound sockets require the VPN device."""
+"""Bounded IPv4 TCP SOCKS5 ingress; all outbound sockets require the VPN device.
+
+Linux adaptation: optional independent established-flow readiness and sanitized
+event callbacks. The default readiness behavior retains the upstream contract.
+"""
 import errno
 import ipaddress
 import json
@@ -42,9 +46,11 @@ class SocksProxy:
     No target DNS resolution, authentication methods, UDP, BIND or IPv6 are
     supported. A numeric IPv4 sent using SOCKS's domain field is accepted only
     in canonical dotted-decimal form. No request or exception data is logged.
+    ``flow_ready`` may keep already VPN-bound streams alive during a transient
+    target-probe failure; it must still require an authorized live VPN session.
     """
 
-    def __init__(self, config, ready, host="0.0.0.0", port=1080):
+    def __init__(self, config, ready, host="0.0.0.0", port=1080, *, flow_ready=None, event_sink=None):
         self._interface = config["vpn_interface"]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,15}", self._interface):
             raise ValueError("invalid VPN interface")
@@ -58,7 +64,15 @@ class SocksProxy:
             raise ValueError("explicit non-default IPv4 destinations are required")
         if not callable(ready) or type(port) is not int or not 0 <= port <= 65535:
             raise ValueError("invalid proxy readiness or port")
+        if flow_ready is not None and not callable(flow_ready):
+            raise ValueError("invalid established-flow readiness")
+        if event_sink is not None and not callable(event_sink):
+            raise ValueError("invalid diagnostic callback")
         self._ready = ready
+        self._flow_ready = ready if flow_ready is None else flow_ready
+        self._event_sink = event_sink
+        self._flow_sequence = 0
+        self._flow_reasons = {}
         self._port = port
         self._listener = None
         self._address = None
@@ -80,6 +94,19 @@ class SocksProxy:
             return not self._stop.is_set() and self._ready() is True
         except Exception:
             return False
+
+    def _flows_ready(self):
+        try:
+            return not self._stop.is_set() and self._flow_ready() is True
+        except Exception:
+            return False
+
+    def _event(self, event, **fields):
+        if self._event_sink is not None:
+            try:
+                self._event_sink(event, **fields)
+            except Exception:
+                pass  # Diagnostic storage must not interrupt forwarding.
 
     def start(self):
         if self._stop.is_set():
@@ -121,9 +148,11 @@ class SocksProxy:
 
     def _watch(self):
         while not self._stop.wait(POLL_INTERVAL):
-            if not self._is_ready():
+            if not self._flows_ready():
                 with self._lock:
                     flows = tuple(self._flows)
+                    for pair in flows:
+                        self._flow_reasons[pair] = "session_unavailable"
                 for pair in flows:
                     for channel in pair:
                         _close(channel)
@@ -259,6 +288,12 @@ class SocksProxy:
         pair = None
         negotiated = False
         connected = False
+        started = time.monotonic()
+        reason = "handshake_failed"
+        error_number = None
+        with self._lock:
+            self._flow_sequence += 1
+            flow_id = self._flow_sequence
         deadline = time.monotonic() + HANDSHAKE_TIMEOUT
         try:
             self._negotiate(client, deadline)
@@ -278,14 +313,17 @@ class SocksProxy:
             reply = b"\x05\x00\x00\x01" + socket.inet_aton(bound_host) + struct.pack("!H", bound_port)
             self._send(client, reply, deadline)
             connected = True
-            self._relay(client, upstream)
+            self._event("flow_opened", flow_id=flow_id)
+            reason, error_number = self._relay(client, upstream)
         except _Rejected as error:
+            reason = "connection_rejected"
             if negotiated and not connected:
                 try:
                     self._send(client, bytes((5, error.reply, 0, 1)) + b"\0" * 6, deadline)
                 except (OSError, _Rejected):
                     pass
         except OSError as error:
+            reason, error_number = "socket_error", error.errno
             if negotiated and not connected:
                 code = {errno.EACCES: 2, errno.EPERM: 2, errno.ENETUNREACH: 3,
                         errno.EHOSTUNREACH: 4, errno.ECONNREFUSED: 5}.get(error.errno, 1)
@@ -294,6 +332,7 @@ class SocksProxy:
                 except (OSError, _Rejected):
                     pass
         except Exception:
+            reason = "internal_error"
             # Internal exceptions must never become request/target-bearing logs.
             if negotiated and not connected:
                 try:
@@ -304,22 +343,29 @@ class SocksProxy:
             with self._lock:
                 if pair is not None:
                     self._flows.discard(pair)
+                    reason = self._flow_reasons.pop(pair, reason)
                 self._sockets.discard(client)
                 if upstream is not None:
                     self._sockets.discard(upstream)
                 self._workers.discard(threading.current_thread())
+            if self._stop.is_set():
+                reason = "proxy_stopped"
+            self._event("flow_closed" if connected else "flow_rejected", flow_id=flow_id,
+                        reason=reason, errno=error_number,
+                        duration_ms=round((time.monotonic() - started) * 1000))
             _close(client)
             if upstream is not None:
                 _close(upstream)
             self._slots.release()
 
     def _relay(self, client, upstream):
-        if not self._is_ready():
-            return
+        if not self._flows_ready():
+            return "session_unavailable", None
         peers = {client: upstream, upstream: client}
         buffers = {client: bytearray(), upstream: bytearray()}
         reading = {client: True, upstream: True}
         finished = {client: False, upstream: False}
+        first_eof = None
         for channel in peers:
             channel.setblocking(False)
         with selectors.DefaultSelector() as selector:
@@ -344,7 +390,7 @@ class SocksProxy:
                     elif events:
                         selector.register(channel, events)
                 if not selector.get_map():
-                    return
+                    return first_eof or "stream_finished", None
                 try:
                     events = selector.select(POLL_INTERVAL)
                     for key, mask in events:
@@ -359,13 +405,16 @@ class SocksProxy:
                                 buffers[other].extend(data)
                             elif data == b"":
                                 reading[channel] = False
+                                if first_eof is None:
+                                    first_eof = "client_eof" if channel is client else "upstream_eof"
                         if mask & selectors.EVENT_WRITE and buffers[channel]:
                             try:
                                 count = channel.send(buffers[channel])
                             except BlockingIOError:
                                 continue
                             if not count:
-                                return
+                                return "socket_error", None
                             del buffers[channel][:count]
-                except (OSError, ValueError):
-                    return
+                except (OSError, ValueError) as error:
+                    return "socket_error", getattr(error, "errno", None)
+        return "proxy_stopped", None

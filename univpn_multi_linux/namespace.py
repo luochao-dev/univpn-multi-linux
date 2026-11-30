@@ -11,6 +11,7 @@ import threading
 import time
 
 from .config import ROOT, AppError, atomic_json, private_dir
+from .connection_diagnostics import archive_diagnostics
 
 NAMESPACES = ('user', 'pid', 'net', 'mnt', 'ipc')
 
@@ -244,4 +245,9 @@ class Instance:
             os.close(self._exit_write)
             self._exit_write = None
         if self.work is not None:
+            try:
+                archive_diagnostics(self.work / 'connection-events.json',
+                                    private_dir(self.runtime / 'diagnostics') / (self.work.name + '.json'))
+            except (OSError, ValueError, AppError):
+                pass  # Cleanup must finish even when diagnostic storage is unavailable.
             shutil.rmtree(self.work, ignore_errors=True)

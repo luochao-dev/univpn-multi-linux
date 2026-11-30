@@ -17,13 +17,17 @@ not an official UniVPN / Leagsoft product and not an upstream release.
 
 - Source: https://github.com/JavaZeroo/univpn-docker-gateway
 - Reviewed commit: `8354127e4278e50241b581abadce9de6c5b31911`
-- Selected original modules are preserved in `univpn_multi_linux/vendor/gateway/`:
+- Selected upstream modules are included in `univpn_multi_linux/vendor/gateway/`:
   native engine/RPC/messages/authentication, challenge state machine, certificate
   policy, profile writer, SOCKS proxy, and hash-verified vendor runtime preparation.
 - The original GPLv3 text is at `LICENSE`.
 - `NamespaceEngine` overrides the Docker-specific isolation check with actual
   Linux namespace identity checks. The native protocol and binary hash guards
   remain unchanged. Worker lifetime cleanup is provided by bubblewrap PID isolation.
+- `socks_proxy.py` adds optional, independent established-flow readiness and
+  sanitized connection-event callbacks. Linux workers use session/interface
+  validity for existing VPN-bound flows while retaining probe checks for new
+  connections. The upstream readiness behavior remains the default for callers.
 - Selected upstream tests are retained with module import paths adjusted in
   `tests/test_vendor_*.py`; see the same GPL license.
 
