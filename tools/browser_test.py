@@ -8,7 +8,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from test_linux import FakeInstance
 from univpn_multi_linux.manager import Manager
 from univpn_multi_linux.server import Server
@@ -73,6 +73,7 @@ def main():
                 page.set_viewport_size({'width':1200, 'height':950})
                 for index in range(2):
                     row = rows.nth(index)
+                    assert row.locator('[name=remember_credentials]').is_checked()
                     row.locator('[name=username]').fill('simulated-user')
                     row.locator('[name=password]').fill('simulated-password')
                     row.get_by_role('button', name='连接', exact=True).click()
@@ -86,10 +87,43 @@ def main():
                 rows.nth(0).get_by_text('可访问内网', exact=True).wait_for()
                 rows.nth(0).get_by_role('button', name='停止', exact=True).click()
                 rows.nth(0).get_by_text('未连接', exact=True).wait_for()
+                # Saved credentials survive page reload without returning the password.
+                page.reload()
+                first = rows.nth(0)
+                first.locator('[name=username]').wait_for(state='visible')
+                assert first.locator('[name=username]').input_value() == 'simulated-user'
+                assert first.locator('[name=password]').input_value() == ''
+                assert not first.locator('[name=password]').evaluate('(el) => el.required')
+                page.screenshot(path=str(ROOT / 'test-results/ui-saved-credentials.png'), full_page=True)
+                first.get_by_role('button', name='连接', exact=True).click()
+                first.locator('[name=code]').wait_for(state='visible')
+                assert manager.entries[first_id]['instance'].calls[0][1]['password'] == 'simulated-password'
+                first.locator('[name=code]').fill('123456')
+                first.get_by_role('button', name='提交验证码').click()
+                first.get_by_text('可访问内网', exact=True).wait_for()
+                # A dead engine exposes manual reconnect, with no automatic SMS retry.
+                with manager.lock:
+                    manager.entries[first_id]['instance'].closed = True
+                first.get_by_role('button', name='重新连接', exact=True).wait_for()
+                first.get_by_role('button', name='重新连接', exact=True).click()
+                first.locator('[name=code]').wait_for(state='visible')
+                first.locator('[name=code]').fill('123456')
+                first.get_by_role('button', name='提交验证码').click()
+                first.get_by_text('可访问内网', exact=True).wait_for()
+                first.get_by_role('button', name='忘记账号密码', exact=True).click()
+                first.get_by_role('button', name='忘记账号密码', exact=True).wait_for(state='hidden')
+                assert first.get_by_text('可访问内网', exact=True).is_visible()
+                first.get_by_role('button', name='停止', exact=True).click()
+                first.get_by_text('未连接', exact=True).wait_for()
+                page.reload()
+                first.locator('[name=username]').wait_for(state='visible')
+                assert first.locator('[name=username]').input_value() == ''
+                assert first.locator('[name=password]').evaluate('(el) => el.required')
+                assert not first.locator('[name=remember_credentials]').is_checked()
                 assert rows.nth(1).get_by_text('可访问内网', exact=True).is_visible()
                 page.on('dialog', lambda d: d.accept())
                 rows.nth(0).get_by_role('button', name='删除', exact=True).click()
-                page.wait_for_function('document.querySelectorAll(".vpn-row").length === 1')
+                expect(rows).to_have_count(1)
                 # A certificate failure must remain readable after stop and reload.
                 with manager.lock:
                     entry = next(iter(manager.entries.values()))
@@ -112,7 +146,7 @@ def main():
                 browser.close()
         finally:
             server.shutdown();server.server_close();thread.join(2);manager.close()
-    print('PASS: 证书查看/取消/明确接受/持久化/变化告警/撤销；双账号模拟登录、短信续交、失败记录、独立停止、窄屏布局；无 JS 异常。')
+    print('PASS: 默认保存凭据、刷新后一键连接、断线后手动重连、在线忘记凭据；证书确认、双账号模拟短信、失败记录、独立停止、窄屏布局；无 JS 异常。')
 
 
 if __name__ == '__main__':

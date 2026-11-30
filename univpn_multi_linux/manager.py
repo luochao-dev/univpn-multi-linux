@@ -5,6 +5,7 @@ import time
 import uuid
 
 from .config import AppError, atomic_json, private_dir, validate
+from .credentials import CredentialStore
 from .diagnostics import clean_failure, inspect_gateway_certificate
 from .namespace import Instance, doctor
 
@@ -35,6 +36,7 @@ class Manager:
                 ids.add(identity)
                 ports.add(profile['proxy_port'])
                 self.profiles.append(profile)
+        self.credentials = CredentialStore(self.runtime / 'credentials.json', self.profiles)
         if self.failure_path.exists():
             data = json.loads(self.failure_path.read_text())
             if isinstance(data, dict):
@@ -135,6 +137,7 @@ class Manager:
             self._profile(identity)
             if identity in self.entries:
                 raise AppError('请先停止该实例', 409)
+            self.credentials.remove(identity)
             updated = [p for p in self.profiles if p['id'] != identity]
             atomic_json(self.path, updated)
             self.profiles = updated
@@ -142,20 +145,19 @@ class Manager:
             self.certificate_reviews.pop(identity, None)
         return {'ok': True}
 
-    @staticmethod
-    def _credentials(body):
-        username, password = body.get('username'), body.get('password')
-        for value, size in ((username, 384), (password, 128)):
-            if not isinstance(value, str) or not value or '\0' in value or len(value.encode()) >= size:
-                raise AppError('账号或密码为空或超过客户端长度限制')
-        return username, password
+    def forget_credentials(self, identity):
+        with self.lock:
+            profile = self._profile(identity)
+            self.credentials.forget(profile)
+        return {'ok': True}
 
     def connect(self, identity, body):
-        username, password = self._credentials(body)
         with self.lock:
             profile = self._profile(identity)
             if identity in self.entries or self.closing:
                 raise AppError('实例已存在，请先停止再重新登录', 409)
+            username, password, remember = self.credentials.resolve(profile, body)
+            self.credentials.save(profile, username, password, remember)
             self._forget_failure(identity)
             self.certificate_reviews.pop(identity, None)
             instance = self.factory(dict(profile), self.runtime, self.vendor)
@@ -259,8 +261,10 @@ class Manager:
                     # Only protocol controller metadata is exposed; no native log data.
                     value.update(status=entry['status'], busy=entry['busy'], error=entry['error'])
                 value['last_failure'] = self.failures.get(profile['id'])
+                value.update(self.credentials.metadata(profile))
                 result.append(value)
-            return {'profiles': result, 'closing': self.closing}
+            return {'profiles': result, 'closing': self.closing,
+                    'capabilities': {'saved_credentials': True}}
 
     def environment(self):
         return doctor(self.vendor)

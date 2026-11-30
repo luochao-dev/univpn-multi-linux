@@ -3,6 +3,7 @@ const rows = new Map();
 let token = location.hash.slice(1);
 let polling = false;
 let ready = false;
+let credentialSupport = false;
 let certificateView = null;
 let certificateSequence = 0;
 const names = {stopped:'未连接', starting:'准备连接', idle:'等待登录', password_pending:'验证证书',
@@ -128,7 +129,7 @@ $('certificate-form').onsubmit=async e=>{
     await api(`/api/profiles/${view.id}/certificate-accept`,{method:'POST',body:{
       review_id:view.review.review_id,sha256:view.review.sha256,accept_untrusted_certificate:true}});
     $('certificate-dialog').close();
-    notice('已为此连接保存证书例外。请重新输入账号密码并连接，然后完成短信验证。');await refresh();
+    notice('已为此连接保存证书例外。请点击连接，然后完成短信验证。');await refresh();
   }catch(error){certificateError(error.message);}
   finally{view.saving=false;certificateButtons();}
 };
@@ -150,23 +151,45 @@ function createRow(profile) {
   const status=node('span','vpn-status'), controls=node('div','row-actions');
   const stop=button('停止',()=>action(`/api/profiles/${profile.id}/disconnect`));
   const certificate=button('查看证书',()=>showCertificate(profile.id));
+  const forget=button('忘记账号密码',async()=>{
+    const r=rows.get(profile.id);forget.disabled=true;
+    try {
+      await api(`/api/profiles/${profile.id}/credentials-forget`,{method:'POST',body:{}});
+      r.username.value='';r.password.value='';r.usernameDirty=false;r.rememberDirty=false;
+      notice('已清除这条连接保存的账号密码，当前 VPN 连接不受影响。');await refresh();
+    }catch(error){notice(error.message,true);}
+    finally{forget.disabled=false;}
+  },'button button-quiet');
   const remove=button('删除',async()=>{
     if(!confirm(`删除连接“${title.textContent}”？`)) return;
     try {await api(`/api/profiles/${profile.id}`,{method:'DELETE',body:{}});await refresh();}
     catch(e){notice(e.message,true);}
   },'button button-quiet');
-  controls.append(certificate,stop,remove); main.append(mark,identity,status,controls);
+  controls.append(certificate,stop,forget,remove); main.append(mark,identity,status,controls);
   const auth=node('form','auth-panel'), inputs=node('div','auth-inputs');
   const username=field('VPN 账号','text','username'), password=field('密码','password','password');
   username.input.maxLength=383;password.input.maxLength=127;
   const connect=node('button','button button-primary','连接');connect.type='submit';
   inputs.append(username.label,password.label,connect);auth.append(inputs);
+  const options=node('div','credential-options'), rememberLabel=node('label','check-field');
+  const remember=node('input');remember.type='checkbox';remember.name='remember_credentials';remember.checked=true;
+  rememberLabel.append(remember,document.createTextNode('保存账号密码到本机'));
+  const savedHint=node('p','credential-hint');options.append(rememberLabel,savedHint);auth.append(options);
+  username.input.oninput=()=>{const r=rows.get(profile.id);r.usernameDirty=true;renderCredentials(r);};
+  remember.onchange=()=>{const r=rows.get(profile.id);r.rememberDirty=true;renderCredentials(r);};
   auth.onsubmit=async e=>{
-    e.preventDefault();connect.disabled=true;
-    const body={username:username.input.value,password:password.input.value};
+    e.preventDefault();const r=rows.get(profile.id);
+    if(r.submitting)return;
+    r.submitting=true;connect.disabled=true;
+    const body={username:username.input.value,password:password.input.value,
+      remember_credentials:credentialSupport&&remember.checked};
     password.input.value='';
-    await action(`/api/profiles/${profile.id}/connect`,body);
-    body.password='';connect.disabled=false;
+    try {
+      if(r.profile.status.state!=='stopped')await api(`/api/profiles/${profile.id}/disconnect`,{method:'POST',body:{}});
+      await api(`/api/profiles/${profile.id}/connect`,{method:'POST',body});
+      r.usernameDirty=false;r.rememberDirty=false;notice('');await refresh();
+    }catch(error){notice(error.message,true);}
+    finally{body.password='';r.submitting=false;connect.disabled=r.profile.busy;}
   };
   const otp=node('form','auth-panel'), otpInputs=node('div','auth-inputs');
   const code=field('短信验证码','password','code');
@@ -183,19 +206,41 @@ function createRow(profile) {
   const proxy=node('div','proxy-line'), trust=node('div','trust-line'), error=node('p','form-error row-error');
   row.append(main,proxy,trust,auth,otp,error);
   $('list').append(row);
-  const value={row,title,endpoint,status,stop,remove,certificate,auth,otp,submit,remaining,proxy,trust,error,profile};
+  const value={row,title,endpoint,status,stop,remove,certificate,forget,auth,otp,submit,remaining,proxy,trust,error,profile,
+    username:username.input,password:password.input,remember,options,savedHint,connect,
+    usernameDirty:false,rememberDirty:false,submitting:false};
   rows.set(profile.id,value);return value;
 }
+function renderCredentials(r) {
+  const p=r.profile;
+  r.options.hidden=!credentialSupport;
+  r.forget.hidden=!credentialSupport||!p.has_saved_credentials;
+  if(credentialSupport) {
+    if(!r.usernameDirty)r.username.value=p.saved_username||'';
+    if(!r.rememberDirty)r.remember.checked=p.remember_credentials!==false;
+  }
+  const saved=credentialSupport&&p.has_saved_credentials&&r.username.value===p.saved_username;
+  r.password.required=!saved;
+  r.password.placeholder=saved?'已保存，留空使用；输入新密码可更新':'';
+  r.savedHint.textContent=saved?(r.remember.checked?'已保存账号密码，下次可直接连接。短信验证码仍需每次输入。':
+    '本次可使用已保存密码；点击连接时会清除本地记录。'):
+    p.has_saved_credentials?'账号已修改，请输入对应密码。':'默认保存到本机；取消勾选可仅本次使用。短信验证码不保存。';
+}
 function render(data) {
+  credentialSupport=data.capabilities?.saved_credentials===true;
+  $('credential-update').hidden=credentialSupport;
   const ids=new Set(data.profiles.map(p=>p.id));
   for(const [id,r] of rows) if(!ids.has(id)){r.row.remove();rows.delete(id);}
   for(const p of data.profiles) {
     const r=rows.get(p.id)||createRow(p);r.profile=p;
     const s=p.status, stopped=s.state==='stopped', online=s.data_plane_ready===true;
+    const retryable=['failed','expired','cancelled'].includes(s.state)||s.engine_alive===false;
     r.title.textContent=p.name;r.endpoint.textContent=`${p.gateway}:${p.port}`;
-    r.status.textContent=online?'可访问内网':s.authenticated?'隧道已建立，正在验证内网':names[s.state]||s.state;
+    r.status.textContent=online?'可访问内网':s.engine_alive===false?'连接已断开':s.authenticated?'隧道已建立，正在验证内网':names[s.state]||s.state;
     r.row.dataset.status=online?'connected':p.error||s.state==='failed'?'error':s.state==='awaiting_sms'?'otp':stopped?'disconnected':'starting';
-    r.auth.hidden=!stopped;r.otp.hidden=s.state!=='awaiting_sms';
+    r.auth.hidden=!stopped&&!retryable;r.otp.hidden=s.state!=='awaiting_sms'||s.engine_alive===false;
+    r.connect.textContent=stopped?'连接':'重新连接';r.connect.disabled=p.busy||r.submitting;
+    renderCredentials(r);
     r.submit.disabled=p.busy;r.stop.hidden=stopped;r.stop.disabled=p.busy;r.remove.disabled=!stopped;
     r.certificate.disabled=p.busy||(!stopped&&s.state!=='failed');
     r.certificate.textContent=p.approved_certificate_sha256?'证书设置':'查看证书';

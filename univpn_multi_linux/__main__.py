@@ -129,7 +129,7 @@ def main(argv=None):
     atomic_json(runtime / 'server.json', {'origin': server.origin, 'token': server.token, 'pid': os.getpid()})
     url = server.origin + '/#' + server.token
     print('UniVPN Multi Linux 管理页面：' + url, flush=True)
-    print('账号、密码、短信仅在此本机页面输入；Ctrl+C 会停止本程序管理的实例。', flush=True)
+    print('账号密码默认保存在本机私有目录，短信不保存；Ctrl+C 会停止本程序管理的实例。', flush=True)
     if args.open:
         webbrowser.open(url)
     for sig in (signal.SIGINT, signal.SIGTERM):

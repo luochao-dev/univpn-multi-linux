@@ -14,9 +14,10 @@
   </header>
   <p class="intro">每个账号独立连接。登录后输入短信验证码，再使用对应的本地代理访问内网。</p>
   <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+  <p id="credential-update" class="notice" hidden>账号密码保存功能尚未启用。当前连接结束后重新启动管理器，即可使用新功能。</p>
   <section id="list" class="vpn-list" aria-label="VPN 连接"></section>
   <section id="empty" class="empty-state" hidden><h2>添加第一条连接</h2><p>准备 VPN 网关，以及一台可访问 SSH 的内网服务器地址。</p></section>
-  <footer><span>仅本机访问 · 管理器不保存密码和验证码</span><button id="shutdown" class="button button-quiet">退出管理器</button></footer>
+  <footer><span>仅本机访问 · 短信验证码不保存</span><button id="shutdown" class="button button-quiet">退出管理器</button></footer>
 </main>
 <dialog id="dialog" class="dialog">
   <form id="profile-form" autocomplete="off">

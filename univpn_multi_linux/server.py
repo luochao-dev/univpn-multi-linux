@@ -143,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self.reply(200, manager.accept_certificate(identity, body))
                         if parts[3] == 'certificate-clear':
                             return self.reply(200, manager.clear_certificate(identity))
+                        if parts[3] == 'credentials-forget':
+                            return self.reply(200, manager.forget_credentials(identity))
             raise AppError('未找到接口或页面', 404)
         except AppError as exc:
             self.reply(exc.status, {'error': str(exc)})
