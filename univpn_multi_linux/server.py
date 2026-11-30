@@ -145,6 +145,10 @@ class Handler(BaseHTTPRequestHandler):
                             return self.reply(200, manager.clear_certificate(identity))
                         if parts[3] == 'credentials-forget':
                             return self.reply(200, manager.forget_credentials(identity))
+                        if parts[3] == 'ssh-preview':
+                            return self.reply(200, manager.configure_ssh(identity, body))
+                        if parts[3] == 'ssh-save':
+                            return self.reply(200, manager.configure_ssh(identity, body, save=True))
             raise AppError('未找到接口或页面', 404)
         except AppError as exc:
             self.reply(exc.status, {'error': str(exc)})

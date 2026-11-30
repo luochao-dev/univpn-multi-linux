@@ -132,6 +132,9 @@ small { line-height: 1.6; font-weight: normal; }
 .credential-options { margin-top: 14px; }
 .credential-hint { font-size: 12px; line-height: 1.7; color: #7b8490; margin: 8px 0 0; }
 .row-actions { flex-wrap: wrap; }
+.row-main { flex-wrap: wrap; }
+.ssh-preview { white-space: pre-wrap; overflow-wrap: anywhere; background: #f1f4f6; border-radius: 8px; padding: 14px; font: 12px/1.8 monospace; }
+#ssh-result { overflow-wrap: anywhere; }
 #certificate-dialog p { line-height: 1.75; font-size: 13px; }
 .certificate-endpoint { color: #52727b; overflow-wrap: anywhere; }
 .certificate-fingerprint { display: block; padding: 12px; border-radius: 7px; background: #f1f4f6; font: 13px/1.8 monospace; color: #263341; overflow-wrap: anywhere; user-select: all; }

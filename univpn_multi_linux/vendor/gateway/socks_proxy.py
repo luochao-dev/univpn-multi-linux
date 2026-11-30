@@ -370,6 +370,10 @@ class SocksProxy:
             channel.setblocking(False)
         with selectors.DefaultSelector() as selector:
             while not self._stop.is_set():
+                # epoll removes closed descriptors without waking the selector.
+                # The watcher may close a flow while select() is waiting.
+                if client.fileno() < 0 or upstream.fileno() < 0:
+                    return "socket_error", errno.EBADF
                 for channel, other in peers.items():
                     if not reading[other] and not buffers[channel] and not finished[channel]:
                         try:

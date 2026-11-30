@@ -15,6 +15,7 @@
   <p class="intro">每个账号独立连接。登录后输入短信验证码，再使用对应的本地代理访问内网。</p>
   <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
   <p id="credential-update" class="notice" hidden>账号密码保存功能尚未启用。当前连接结束后重新启动管理器，即可使用新功能。</p>
+  <p id="ssh-update" class="notice" hidden>SSH 配置功能已更新。当前连接结束后重新启动管理器，即可启用“添加到 SSH 配置”。</p>
   <section id="list" class="vpn-list" aria-label="VPN 连接"></section>
   <section id="empty" class="empty-state" hidden><h2>添加第一条连接</h2><p>准备 VPN 网关，以及一台可访问 SSH 的内网服务器地址。</p></section>
   <footer><span>仅本机访问 · 短信验证码不保存</span><button id="shutdown" class="button button-quiet">退出管理器</button></footer>
@@ -53,6 +54,21 @@
       <button id="certificate-clear" class="button button-quiet" type="button" hidden>撤销证书例外</button>
       <button id="certificate-refresh" class="button" type="button">重新读取</button>
       <button id="certificate-accept" class="button button-primary" type="submit" disabled>接受并保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="ssh-dialog" class="dialog" aria-labelledby="ssh-title">
+  <form id="ssh-form" autocomplete="off">
+    <div class="dialog-heading"><h2 id="ssh-title">添加到 SSH 配置</h2><button id="ssh-cancel" type="button" class="icon-button" aria-label="关闭 SSH 配置窗口">×</button></div>
+    <p id="ssh-endpoint" class="endpoint"></p>
+    <label class="field">SSH 用户名<input id="ssh-username" required maxlength="65" placeholder="远程服务器的登录用户"><small>这是服务器上的用户，与 VPN 登录账号独立。</small></label>
+    <p class="credential-hint">写入本机 ~/.ssh/config，保存前自动备份。之后需先连接此 VPN，再运行下面的 SSH 命令。</p>
+    <pre id="ssh-preview" class="ssh-preview" hidden></pre>
+    <p id="ssh-result" class="credential-hint" role="status"></p>
+    <p id="ssh-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button id="ssh-refresh" class="button" type="button">预览配置</button>
+      <button id="ssh-save" class="button button-primary" type="submit" disabled>保存到 SSH 配置</button>
     </div>
   </form>
 </dialog>

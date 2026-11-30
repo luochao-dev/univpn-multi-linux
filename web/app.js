@@ -6,6 +6,9 @@ let ready = false;
 let credentialSupport = false;
 let certificateView = null;
 let certificateSequence = 0;
+let sshSupport = false;
+let sshView = null;
+let sshSequence = 0;
 const names = {stopped:'未连接', starting:'准备连接', idle:'等待登录', password_pending:'验证证书',
   password_submitted:'正在登录', awaiting_sms:'等待短信验证码', sms_submitted:'正在验证',
   failed:'连接失败', expired:'验证已过期', cancelled:'已取消'};
@@ -143,6 +146,55 @@ $('certificate-clear').onclick=async()=>{
   }catch(error){certificateError(error.message);}
   finally{view.saving=false;certificateButtons();}
 };
+function sshError(message) {
+  $('ssh-error').textContent=message;$('ssh-error').hidden=!message;
+}
+async function previewSSH(initial=false) {
+  const view=sshView;
+  if(!view||view.busy)return;
+  const sequence=++sshSequence;
+  view.busy=true;view.review=null;
+  $('ssh-save').disabled=true;$('ssh-refresh').disabled=true;$('ssh-username').disabled=true;
+  $('ssh-preview').hidden=true;$('ssh-result').textContent='';sshError('');
+  try {
+    const body=initial?{}:{username:$('ssh-username').value.trim()};
+    const result=await api(`/api/profiles/${view.id}/ssh-preview`,{method:'POST',body});
+    if(sequence!==sshSequence||sshView!==view)return;
+    view.review=result;$('ssh-username').value=result.username;
+    $('ssh-preview').textContent=result.snippet;$('ssh-preview').hidden=false;
+    $('ssh-result').textContent=result.mode==='unchanged'?`已有相同配置，可直接运行：${result.command}`:
+      `${result.mode==='update'?'将更新工具管理的条目':'将添加此主机的配置'}。保存后运行：${result.command}`;
+    $('ssh-save').disabled=result.mode==='unchanged';
+  }catch(error){if(sshView===view)sshError(error.message);}
+  finally{if(sshView===view){view.busy=false;$('ssh-refresh').disabled=false;$('ssh-username').disabled=false;}}
+}
+function showSSH(id) {
+  const p=rows.get(id)?.profile;
+  if(!p)return;
+  sshView={id,busy:false,review:null};
+  $('ssh-endpoint').textContent=`${p.name} · ${p.probe.host}:${p.probe.port} · SOCKS5 ${p.proxy_port}`;
+  $('ssh-username').value='';$('ssh-dialog').showModal();previewSSH(true);
+}
+$('ssh-cancel').onclick=()=>{if(!sshView?.busy)$('ssh-dialog').close();};
+$('ssh-dialog').addEventListener('cancel',e=>{if(sshView?.busy)e.preventDefault();});
+$('ssh-dialog').addEventListener('close',()=>{sshView=null;sshSequence++;});
+$('ssh-username').oninput=()=>{
+  if(sshView)sshView.review=null;
+  $('ssh-save').disabled=true;$('ssh-preview').hidden=true;$('ssh-result').textContent='用户名已修改，请重新预览。';
+};
+$('ssh-refresh').onclick=()=>{if($('ssh-username').reportValidity())previewSSH();};
+$('ssh-form').onsubmit=async e=>{
+  e.preventDefault();const view=sshView;
+  if(!view?.review||view.busy)return;
+  view.busy=true;$('ssh-save').disabled=true;$('ssh-refresh').disabled=true;$('ssh-username').disabled=true;sshError('');
+  try {
+    const result=await api(`/api/profiles/${view.id}/ssh-save`,{method:'POST',body:{
+      username:view.review.username,revision:view.review.revision}});
+    $('ssh-result').textContent=`${result.changed?'已保存':'已有相同配置'}，运行：${result.command}`+
+      (result.backup?`。原配置备份：${result.backup}`:'');
+  }catch(error){sshError(error.message);}
+  finally{view.review=null;view.busy=false;$('ssh-refresh').disabled=false;$('ssh-username').disabled=false;}
+};
 function createRow(profile) {
   const row=node('article','vpn-row');
   const main=node('div','row-main'), mark=node('div','vpn-mark','VPN');
@@ -151,6 +203,7 @@ function createRow(profile) {
   const status=node('span','vpn-status'), controls=node('div','row-actions');
   const stop=button('停止',()=>action(`/api/profiles/${profile.id}/disconnect`));
   const certificate=button('查看证书',()=>showCertificate(profile.id));
+  const ssh=button('添加到 SSH 配置',()=>showSSH(profile.id));
   const forget=button('忘记账号密码',async()=>{
     const r=rows.get(profile.id);forget.disabled=true;
     try {
@@ -165,7 +218,7 @@ function createRow(profile) {
     try {await api(`/api/profiles/${profile.id}`,{method:'DELETE',body:{}});await refresh();}
     catch(e){notice(e.message,true);}
   },'button button-quiet');
-  controls.append(certificate,stop,forget,remove); main.append(mark,identity,status,controls);
+  controls.append(ssh,certificate,stop,forget,remove); main.append(mark,identity,status,controls);
   const auth=node('form','auth-panel'), inputs=node('div','auth-inputs');
   const username=field('VPN 账号','text','username'), password=field('密码','password','password');
   username.input.maxLength=383;password.input.maxLength=127;
@@ -206,7 +259,7 @@ function createRow(profile) {
   const proxy=node('div','proxy-line'), trust=node('div','trust-line'), error=node('p','form-error row-error');
   row.append(main,proxy,trust,auth,otp,error);
   $('list').append(row);
-  const value={row,title,endpoint,status,stop,remove,certificate,forget,auth,otp,submit,remaining,proxy,trust,error,profile,
+  const value={row,title,endpoint,status,stop,remove,certificate,forget,ssh,auth,otp,submit,remaining,proxy,trust,error,profile,
     username:username.input,password:password.input,remember,options,savedHint,connect,
     usernameDirty:false,rememberDirty:false,submitting:false};
   rows.set(profile.id,value);return value;
@@ -228,6 +281,8 @@ function renderCredentials(r) {
 }
 function render(data) {
   credentialSupport=data.capabilities?.saved_credentials===true;
+  sshSupport=data.capabilities?.ssh_config===true;
+  $('ssh-update').hidden=sshSupport;
   $('credential-update').hidden=credentialSupport;
   const ids=new Set(data.profiles.map(p=>p.id));
   for(const [id,r] of rows) if(!ids.has(id)){r.row.remove();rows.delete(id);}
@@ -241,6 +296,8 @@ function render(data) {
     r.auth.hidden=!stopped&&!retryable;r.otp.hidden=s.state!=='awaiting_sms'||s.engine_alive===false;
     r.connect.textContent=stopped?'连接':'重新连接';r.connect.disabled=p.busy||r.submitting;
     renderCredentials(r);
+    r.ssh.disabled=!sshSupport;
+    r.ssh.title=sshSupport?'':'当前连接结束后重启管理器以启用';
     r.submit.disabled=p.busy;r.stop.hidden=stopped;r.stop.disabled=p.busy;r.remove.disabled=!stopped;
     r.certificate.disabled=p.busy||(!stopped&&s.state!=='failed');
     r.certificate.textContent=p.approved_certificate_sha256?'证书设置':'查看证书';

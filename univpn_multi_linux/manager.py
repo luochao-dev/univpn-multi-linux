@@ -8,6 +8,7 @@ from .config import AppError, atomic_json, private_dir, validate
 from .credentials import CredentialStore
 from .diagnostics import clean_failure, inspect_gateway_certificate
 from .namespace import Instance, doctor
+from .ssh_config import SSHConfig
 
 
 class Manager:
@@ -22,6 +23,7 @@ class Manager:
         self.entries = {}
         self.certificate_reviews = {}
         self.closing = False
+        self.ssh_config = SSHConfig()
         self.profiles = []
         if self.path.exists():
             data = json.loads(self.path.read_text())
@@ -151,6 +153,13 @@ class Manager:
             self.credentials.forget(profile)
         return {'ok': True}
 
+    def configure_ssh(self, identity, body, save=False):
+        with self.lock:
+            profile = dict(self._profile(identity))
+        if save:
+            return self.ssh_config.install(profile, body.get('username'), body.get('revision'))
+        return self.ssh_config.preview(profile, body.get('username'))
+
     def connect(self, identity, body):
         with self.lock:
             profile = self._profile(identity)
@@ -264,7 +273,7 @@ class Manager:
                 value.update(self.credentials.metadata(profile))
                 result.append(value)
             return {'profiles': result, 'closing': self.closing,
-                    'capabilities': {'saved_credentials': True}}
+                    'capabilities': {'saved_credentials': True, 'ssh_config': True}}
 
     def environment(self):
         return doctor(self.vendor)

@@ -12,11 +12,13 @@ from playwright.sync_api import expect, sync_playwright
 from test_linux import FakeInstance
 from univpn_multi_linux.manager import Manager
 from univpn_multi_linux.server import Server
+from univpn_multi_linux.ssh_config import SSHConfig
 
 
 def main():
     with tempfile.TemporaryDirectory() as directory:
         manager = Manager(Path(directory), Path(directory), factory=FakeInstance)
+        manager.ssh_config = SSHConfig(Path(directory))  # Never touch the real user's SSH config.
         server = Server(manager)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -37,6 +39,36 @@ def main():
                     dialog.get_by_role('button', name='保存连接').click()
                     page.locator('.vpn-name', has_text=name).wait_for()
                 rows = page.locator('.vpn-row')
+                rows.nth(0).get_by_role('button', name='添加到 SSH 配置', exact=True).click()
+                ssh = page.locator('#ssh-dialog')
+                expect(ssh.locator('#ssh-save')).to_be_enabled()
+                assert not manager.ssh_config.path.exists()
+                ssh.locator('#ssh-username').fill('developer')
+                expect(ssh.locator('#ssh-save')).to_be_disabled()
+                ssh.get_by_role('button', name='预览配置', exact=True).click()
+                expect(ssh.locator('#ssh-preview')).to_contain_text('User developer')
+                ssh.get_by_role('button', name='保存到 SSH 配置', exact=True).click()
+                expect(ssh.locator('#ssh-result')).to_contain_text('已保存')
+                original_ssh = manager.ssh_config.path.read_bytes()
+                ssh.get_by_role('button', name='预览配置', exact=True).click()
+                expect(ssh.locator('#ssh-result')).to_contain_text('已有相同配置')
+                expect(ssh.locator('#ssh-save')).to_be_disabled()
+                ssh.locator('#ssh-username').fill('build-user')
+                ssh.get_by_role('button', name='预览配置', exact=True).click()
+                expect(ssh.locator('#ssh-preview')).to_contain_text('User build-user')
+                ssh.get_by_role('button', name='保存到 SSH 配置', exact=True).click()
+                expect(ssh.locator('#ssh-result')).to_contain_text('原配置备份')
+                backup = next(manager.ssh_config.directory.glob('config.bak-*'))
+                assert backup.read_bytes() == original_ssh
+                page.set_viewport_size({'width':390, 'height':844})
+                assert ssh.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+                (ROOT / 'test-results').mkdir(exist_ok=True)
+                page.screenshot(path=str(ROOT / 'test-results/ui-ssh-config.png'), full_page=True)
+                ssh.get_by_role('button', name='关闭 SSH 配置窗口').click()
+                rows.nth(1).get_by_role('button', name='添加到 SSH 配置', exact=True).click()
+                expect(ssh.locator('#ssh-error')).to_contain_text('另一条 VPN')
+                ssh.get_by_role('button', name='关闭 SSH 配置窗口').click()
+                page.set_viewport_size({'width':1200, 'height':950})
                 # Inspection and cancellation must not save a trust exception.
                 first_id = manager.profiles[0]['id']
                 rows.nth(0).get_by_role('button', name='查看证书', exact=True).click()
@@ -146,7 +178,7 @@ def main():
                 browser.close()
         finally:
             server.shutdown();server.server_close();thread.join(2);manager.close()
-    print('PASS: 默认保存凭据、刷新后一键连接、断线后手动重连、在线忘记凭据；证书确认、双账号模拟短信、失败记录、独立停止、窄屏布局；无 JS 异常。')
+    print('PASS: SSH 预览、写入、备份、重复及冲突处理；默认保存凭据、刷新后一键连接、断线后手动重连、在线忘记凭据；证书确认、双账号模拟短信、失败记录、独立停止、窄屏布局；无 JS 异常。')
 
 
 if __name__ == '__main__':
